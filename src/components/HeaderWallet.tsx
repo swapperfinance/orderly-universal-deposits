@@ -16,7 +16,6 @@ import {
   DropdownMenuPortal,
   DropdownMenuRoot,
   DropdownMenuTrigger,
-  WalletIcon,
   toast,
   useScreen,
 } from "@orderly.network/ui";
@@ -33,8 +32,103 @@ const TARGET_CHAIN: Record<Ecosystem, number> = {
   solana: SOLANA_MAINNET_CHAINID,
 };
 
-/** The network's own icon, for a menu item with no wallet seen on it yet. */
+/** The network's own icon: for a wallet Orderly has no icon for, or none seen yet. */
 const NETWORK_ICON_CHAIN = TARGET_CHAIN;
+
+type LogoSize = "2xs" | "xs" | "sm";
+
+/** Same sizes as Orderly's Avatar, which ChainIcon / WalletIcon render. */
+const LOGO_SIZE_CLASS: Record<LogoSize, string> = {
+  "2xs": "oui-w-4 oui-h-4",
+  xs: "oui-w-5 oui-h-5",
+  sm: "oui-w-6 oui-h-6",
+};
+
+/** A wallet's key: the first word of its label, lower-cased (as Orderly keys its icons). */
+const walletKey = (label: string) => label.trim().split(/\s+/)[0].toLowerCase();
+
+const ORDERLY_OSS = "https://oss.orderly.network/static";
+
+/**
+ * The wallets Orderly's Privy connector has its own icons for, by key (its
+ * WALLET_ICONS). WalletConnect's and Binance's aren't among the general
+ * wallet icons below.
+ */
+const SDK_WALLET_ICONS: Record<string, string> = {
+  metamask: "metamask",
+  walletconnect: "walletConnect",
+  binance: "binance",
+  ledger: "ledger",
+  coinbase: "coinbase",
+  magic: "magic",
+  trezor: "trezor",
+  exodus: "exodus",
+  frame: "frame",
+  rabby: "rabby",
+};
+
+/**
+ * Display names for connector labels that aren't one (Privy's connector
+ * reports "privy" and "AGW"). Other connectors report display names already
+ * ("MetaMask", "Phantom").
+ */
+const WALLET_NAMES: Record<string, string> = { privy: "Privy", agw: "Abstract" };
+
+/**
+ * Wallets shown with their network's logo, without asking for an icon:
+ * Privy's embedded wallets (email / social login), whose users don't know
+ * Privy's logo.
+ */
+const NETWORK_LOGO_WALLETS = new Set(["privy"]);
+
+const walletName = (label: string) =>
+  WALLET_NAMES[walletKey(label)] ?? label.charAt(0).toUpperCase() + label.slice(1);
+
+/**
+ * Where Orderly may have the wallet's logo, tried in order: the connector's
+ * own icons (above), then Orderly's general wallet icons (what WalletIcon
+ * shows). None for a wallet shown with its network's logo.
+ */
+const walletIconUrls = (label: string): string[] => {
+  const key = walletKey(label);
+  if (!key || NETWORK_LOGO_WALLETS.has(key)) return [];
+  const sdkIcon = SDK_WALLET_ICONS[key];
+  return [
+    ...(sdkIcon ? [`${ORDERLY_OSS}/sdk/evm_wallets/${sdkIcon}.png`] : []),
+    `${ORDERLY_OSS}/wallet_icon/${key}.png`,
+  ];
+};
+
+/** Icon URLs that didn't load this session, so they aren't requested again. */
+const missingWalletIcons = new Set<string>();
+
+/**
+ * A wallet's logo from Orderly's CDN, falling back to its network's
+ * (Ethereum / Solana) when Orderly has none for the wallet. Orderly's
+ * WalletIcon shows an empty circle then.
+ */
+const WalletLogo: FC<{ label?: string; ecosystem: Ecosystem; size: LogoSize }> = ({
+  label,
+  ecosystem,
+  size,
+}) => {
+  // Re-render when an icon fails, to try the next one.
+  const [, setFailures] = useState(0);
+  const url = (label ? walletIconUrls(label) : []).find((u) => !missingWalletIcons.has(u));
+  if (!url) return <ChainIcon chainId={NETWORK_ICON_CHAIN[ecosystem]} size={size} />;
+  return (
+    <img
+      key={url}
+      src={url}
+      alt={walletName(label!)}
+      className={`${LOGO_SIZE_CLASS[size]} oui-shrink-0 oui-rounded-full oui-object-cover`}
+      onError={() => {
+        missingWalletIcons.add(url);
+        setFailures((n) => n + 1);
+      }}
+    />
+  );
+};
 
 /**
  * The last wallet seen connected on each network this session. Orderly's
@@ -153,17 +247,13 @@ export const HeaderWallet: FC = () => {
         {...(isCurrent ? { "data-current": "" } : {})}
       >
         <span className="swapper-wallet-icon">
-          {seen?.label ? (
-            <WalletIcon name={seen.label} size="sm" />
-          ) : (
-            <ChainIcon chainId={NETWORK_ICON_CHAIN[ecosystem]} size="sm" />
-          )}
+          <WalletLogo label={seen?.label} ecosystem={ecosystem} size="sm" />
         </span>
         <span className="swapper-wallet-text">
           <span className="swapper-wallet-title">{t(`swapperDeposits.wallet.${ecosystem}`)}</span>
           <span className="swapper-wallet-sub">
             {seen
-              ? `${seen.label ? `${seen.label} · ` : ""}${shortAddress(seen.address)}`
+              ? `${seen.label ? `${walletName(seen.label)} · ` : ""}${shortAddress(seen.address)}`
               : t("swapperDeposits.wallet.connect")}
           </span>
         </span>
@@ -178,7 +268,7 @@ export const HeaderWallet: FC = () => {
 
   const chipClass =
     "oui-flex oui-h-full oui-items-center oui-gap-1.5 oui-rounded-md oui-bg-base-6 oui-px-2 oui-text-2xs oui-text-base-contrast-54";
-  const logo = <WalletIcon name={label} size={isMobile ? "xs" : "2xs"} />;
+  const logo = <WalletLogo label={label} ecosystem={current} size={isMobile ? "xs" : "2xs"} />;
 
   // One network only: the wallet's logo, nothing to switch to.
   if (!canSwitch) {
